@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+{% block title %}每日收藏{% endblock %}
+{% block main %}
+    <header>
+        <div>
+            <p class="eyebrow">收藏记录</p>
+            <h1>每日收藏</h1>
+        </div>
+        <form method="post" action="/sync">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="day" value="{{ day }}">
+            <button class="primary"
+                    {% if run and run.state=='running' %}disabled{% endif %}>{{ '同步中…' if run and run.state=='running' else '立即同步' }}</button>
+        </form>
+    </header>
+    {% if run %}
+        <div class="notice" id="run" data-state="{{ run.state }}">
+            <b>{{ {'running':'同步中','done':'同步完成','partial':'部分完成','error':'同步失败','interrupted':'同步已中断'}.get(run.state) }}</b>　<span>{{ run.message }}</span> <small>{{ run.started[5:16]|replace('T', ' ') }}</small>
+        </div>
+    {% endif %}
+    {% if unknown and day!="unknown" %}
+        <a class="unknown" href="/?day=unknown">{{ unknown }} 条收藏的时间待确认，查看记录</a>
+    {% endif %}
+    <div class="panel">
+        <div class="tabs">
+            {% for val,title in [(yesterday,'昨日收藏'),('all','全部收藏'),('unknown','时间待确认')] %}
+                <a href="{{ url_for('home',day=val,tag=tag,category=category) }}"
+                   class="{{ 'active' if day==val }}">{{ title }}</a>
+            {% endfor %}
+        </div>
+        <form class="filters" method="get">
+            <label>
+                收藏日期<input type="date"
+                           name="day"
+                           value="{{ day if day not in ['all','unknown'] else '' }}">
+                {% if day in ["all","unknown"] %}
+                    <input type="hidden" data-fallback value="{{ day }}">
+                {% endif %}
+            </label>
+            <label>
+                GitHub 标记<select name="tag">
+                <option value="">全部标记</option>
+                {% for k,v in tags.items() %}
+                    <option value="{{ k }}" {{ 'selected' if tag==k }}>{{ v }}</option>
+                {% endfor %}
+                </select>
+            </label>
+            <label>
+                内容分类<select name="category">
+                <option value="">全部分类</option>
+                {% for c in categories %}
+                    <option {{ 'selected' if category==c }}>{{ c }}</option>
+                {% endfor %}
+                </select>
+            </label>
+            <button>筛选</button>
+        </form>
+    </div>
+    <div class="section-heading">
+        <h2>{{ '全部收藏' if day=='all' else '时间待确认' if day=='unknown' else day.replace('-', ' / ') }}</h2>
+        <span>{{ rows|length }} 条收藏</span>
+    </div>
+    {% if tag=="review" and rows %}
+        <form class="retry" method="post" action="/projects/retry">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <button>重试 GitHub 查询</button>
+        </form>
+    {% endif %}
+    {% for r in rows %}
+        <article class="entry">
+            <div class="entry-head">
+                <span class="badge {{ r.tag }}">{{ '分析失败' if r.state=='error' else tags[r.tag] }}</span>
+                {% if r.category %}
+                    <span class="category">{{ r.category }}</span>
+                {% endif %}
+                <time>{{ r.collected[:16]|replace('T', ' ') if r.collected else '时间待确认' }}</time>
+            </div>
+            <p>{{ r.summary or r.error or '已加入分析队列' }}</p>
+            {% for p in r.projects %}
+                <form class="linked"
+                      method="post"
+                      action="/open/{{ p.slug }}"
+                      target="_blank">
+                    <input type="hidden" name="csrf" value="{{ csrf }}">
+                    <button>{{ p.slug }}</button>
+                    <small>★ {{ p.stars }} · {{ '已打开' if p.opened else '未打开' }}</small>
+                </form>
+            {% endfor %}
+            {% for clue in r.clues %}
+                <details>
+                    <summary>{{ '等待查询' if clue.state=='lookup' else '待确认' }} · {{ clue.name }}</summary>
+                    <form method="post" action="/confirm/{{ clue.id }}" class="inline">
+                        <input type="hidden" name="csrf" value="{{ csrf }}">
+                        <label>
+                            GitHub 仓库<input name="slug"
+                                            required
+                                            placeholder="owner/repo"
+                                            list="candidates-{{ clue.id }}"
+                                            value="{{ clue.slug or '' }}">
+                        </label>
+                        <datalist id="candidates-{{ clue.id }}">
+                            {% for s in clue.options %}
+                                <option value="{{ s }}">
+                            {% endfor %}
+                        </datalist>
+                        <button>核实并关联</button>
+                    </form>
+                </details>
+            {% endfor %}
+            <a class="source" href="{{ r.url }}" target="_blank" rel="noreferrer">查看抖音原作</a>
+        </article>
+    {% else %}
+        <section class="empty">
+            <div class="bookmark" aria-hidden="true"></div>
+            {% if not indexed and not run %}
+                <h3>还没有同步收藏</h3>
+                <p>先连接抖音账号，首次同步后即可在这里查看收藏。</p>
+                <a class="secondary" href="/settings">配置工作台</a>
+            {% elif not indexed and run and run.state!="running" %}
+                <h3>收藏列表尚未完整同步</h3>
+                <p>请检查上方任务状态，再重新同步。</p>
+            {% elif run and run.state=="running" %}
+                <h3>正在同步收藏</h3>
+                <p>读取和分析进度会自动更新。</p>
+            {% else %}
+                <h3>{{ '当前筛选没有匹配记录' if tag or category else '这里还没有收藏' }}</h3>
+                <p>可以切换日期，或查看全部收藏记录。</p>
+                <a href="/?day=all">查看全部收藏</a>
+            {% endif %}
+        </section>
+    {% endfor %}
+{% endblock %}

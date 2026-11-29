@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+.DS_Store
+.local/
+.ruff_cache/
+/配音试听/

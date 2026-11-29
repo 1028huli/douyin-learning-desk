@@ -1,0 +1,5 @@
+[project]
+name = "douyin-learning-desk"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["Flask>=3.1,<4", "requests>=2.32,<3", "Pillow>=11,<13", "playwright>=1.55,<2"]

@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}项目库{% endblock %}
+{% block main %}
+    <header>
+        <div>
+            <p class="eyebrow">GitHub</p>
+            <h1>项目库</h1>
+        </div>
+    </header>
+    <form class="panel filters">
+        <label>
+            项目分类<select name="category">
+            <option value="">全部分类</option>
+            {% for c in cats %}
+                <option {{ 'selected' if c==cat }}>{{ c }}</option>
+            {% endfor %}
+            </select>
+        </label>
+        <label>
+            阅读状态<select name="opened">
+            <option value="">全部状态</option>
+            <option value="0" {{ 'selected' if opened=='0' }}>未打开</option>
+            <option value="1" {{ 'selected' if opened=='1' }}>已打开</option>
+            </select>
+        </label>
+        <button>筛选</button>
+    </form>
+    <div class="section-heading">
+        <h2>按 Star 数排序</h2>
+        <span>{{ rows|length }} 个项目</span>
+    </div>
+    {% for p in rows %}
+        <article class="entry">
+            <div class="entry-head">
+                <span class="badge github">{{ p.category }}</span>
+                <time>{{ '已打开' if p.opened else '未打开' }}</time>
+            </div>
+            <h3 class="repo">{{ p.slug }}</h3>
+            <p>{{ p.summary }}</p>
+            <div class="metrics">
+                ★ {{ p.stars }} Stars　 ·　{{ p.forks }} Forks　 <small>{{ p.updated[:10] }} 更新</small>
+            </div>
+            <form class="linked" method="post" action="/projects/refresh/{{ p.slug }}">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <button>刷新指标</button>
+            </form>
+            <form class="linked"
+                  method="post"
+                  action="/open/{{ p.slug }}"
+                  target="_blank">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <button>打开 GitHub</button>
+            </form>
+            <details>
+                <summary>来源收藏（{{ p.sources|length }}）</summary>
+                {% for s in p.sources %}
+                    <p>
+                        <a href="{{ s.url }}" target="_blank" rel="noreferrer">{{ s.summary }}</a>
+                    </p>
+                {% endfor %}
+            </details>
+        </article>
+    {% else %}
+        <section class="empty">
+            <div class="bookmark" aria-hidden="true"></div>
+            <h3>{{ '没有匹配的项目' if cat or opened else '项目库还是空的' }}</h3>
+            <p>收藏中核实过的 GitHub 仓库会汇总到这里。</p>
+            <a href="/?day=all">查看收藏</a>
+        </section>
+    {% endfor %}
+{% endblock %}

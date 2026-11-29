@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>
+            {% block title %}{% endblock %} · 收藏工作台</title>
+        <link rel="stylesheet" href="/static/style.css">
+        <script src="/static/desk.js" defer></script>
+    </head>
+    <body>
+        <div class="layout">
+            <aside>
+                <a href="/" class="brand">
+                    <i class="brandmark" aria-hidden="true">
+                    </i>
+                    <span>收藏工作台</span>
+                </a>
+                <nav aria-label="主导航">
+                    {% for key,href,text,icon in [('home','/','每日收藏','▤'),('projects','/projects','项目库','▦'),('settings','/settings','设置','⚙')] %}
+                        <a href="{{ href }}"{% if page==key %} aria-current="page"{% endif %}>
+                            <b aria-hidden="true">{{ icon }}</b>{{ text }}</a>
+                    {% endfor %}
+                </nav>
+                <div class="local">
+                    <i>
+                    </i>本地工作台
+                </div>
+            </aside>
+            <main>
+                {% with notes=get_flashed_messages(with_categories=true) %}
+                    {% for kind,msg in notes %}
+                        <div class="notice {{ kind }}" role="status">{{ msg }}</div>
+                    {% endfor %}
+                {% endwith %}
+                {% block main %}{% endblock %}
+            </main>
+        </div>
+    </body>
+</html>

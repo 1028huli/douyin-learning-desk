@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}设置{% endblock %}
+{% block main %}
+    <header>
+        <div>
+            <p class="eyebrow">工作台配置</p>
+            <h1>设置</h1>
+        </div>
+        <button form="settings" class="primary">保存设置</button>
+    </header>
+    <form id="settings" method="post" autocomplete="off">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        {% macro secret(name,title) %}
+            <label>
+                {{ title }}<input type="password"
+                                  autocomplete="new-password"
+                                  name="{{ name }}"
+                                  placeholder="{{ '已保存，留空沿用' if saved[name] else '待填写' }}">
+            </label>
+            {% if saved[name] %}
+                <label class="check">
+                    <input type="checkbox" name="clear_{{ name }}">清除已保存的{{ title }}
+                </label>
+            {% endif %}
+        {% endmacro %}
+        {% macro test(kind,title) %}
+            <button type="button" class="test" data-kind="{{ kind }}">{{ title }}</button>
+            <output id="result-{{ kind }}" aria-live="polite">
+            </output>
+        {% endmacro %}
+        <section class="settings-card">
+            <h2>抖音收藏</h2>
+            {{ secret('cookie', '抖音 Cookie') }}
+            <div>{{ test('source', '测试收藏读取') }}</div>
+            <label>
+                已核对的收藏时间来源<select name="time_field">
+                <option value="">尚未核对 · 保留为时间待确认</option>
+                <option value="single_item_cursor" {{ 'selected' if cfg.time_field=='single_item_cursor' }}>逐条收藏分页时间（按账号样本核对）</option>
+                {% for f in fields %}
+                    <option {{ 'selected' if f==cfg.time_field }}>{{ f }}</option>
+                {% endfor %}
+                </select>
+            </label>
+            <p class="hint">先保存 Cookie，再测试读取。将样本与自己点收藏的时间核对后，选择对应来源并重新同步。</p>
+        </section>
+        <section class="settings-card">
+            <h2>多模态分析模型</h2>
+            <div class="pair">
+                <label>
+                    服务商<select name="provider">
+                    <option value="openai" {{ 'selected' if cfg.provider=='openai' }}>OpenAI 兼容</option>
+                    <option value="anthropic" {{ 'selected' if cfg.provider=='anthropic' }}>Anthropic</option>
+                    </select>
+                </label>
+                <label>
+                    支持图片的模型名<input name="model" value="{{ cfg.model }}" placeholder="填写服务商提供的模型 ID">
+                </label>
+            </div>
+            {{ secret('api_key', 'API Key') }}<label>接口基础地址（可选）<input name="base_url"
+                                                                      value="{{ cfg.base_url }}"
+                                                                      placeholder="默认使用官方接口，自建网关请包含版本路径">
+            </label>
+            {{ test('ai', '测试图片识别') }}
+        </section>
+        <section class="settings-card">
+            <h2>本地语音转写</h2>
+            <label>
+                调用方式<select name="asr_mode">
+                <option value="cli" {{ 'selected' if cfg.asr_mode=='cli' }}>whisper.cpp 命令行</option>
+                <option value="service" {{ 'selected' if cfg.asr_mode=='service' }}>本机转写服务</option>
+                </select>
+            </label>
+            <div data-mode="cli">
+                <label>
+                    Whisper 模型文件<input name="asr_model"
+                                       value="{{ cfg.asr_model }}"
+                                       placeholder="ggml 模型的完整路径">
+                </label>
+            </div>
+            <div data-mode="service">
+                <label>
+                    转写服务完整地址<input name="asr_url" value="{{ cfg.asr_url }}">
+                </label>
+                <label>
+                    服务模型名<input name="asr_service_model" value="{{ cfg.asr_service_model }}">
+                </label>
+            </div>
+            {{ test('asr', '测试短音频') }}
+        </section>
+        <section class="settings-card">
+            <h2>GitHub 查询</h2>
+            {{ secret('github_token', 'GitHub Token（可选）') }}{{ test('github', '测试 GitHub') }}
+        </section>
+        <section class="settings-card">
+            <h2>每日同步</h2>
+            <label>
+                北京时间<input type="time" required name="daily" value="{{ cfg.daily }}">
+            </label>
+            <p class="hint">工作台服务运行期间自动同步。离线后重新启动，会补扫已有收藏。</p>
+        </section>
+        <button class="primary">保存设置</button>
+    </form>
+{% endblock %}
