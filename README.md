@@ -4,7 +4,7 @@
 
 这是一个在本机运行的个人工作台。连接抖音后，可以按收藏日期回看视频和图文，打开原作。配置多模态模型后，工作台会生成中文摘要，并把识别到的 GitHub 仓库关联回推荐它的作品。
 
-[快速开始](#快速开始) · [抖音登录](#抖音登录) · [配置模型](#配置模型) · [本地语音转写](#本地语音转写) · [GitHub 查询](#github-查询) · [第一次同步](#第一次同步) · [数据与隐私](#数据与隐私) · [常见问题](#常见问题)
+[macOS 启动](#macos-启动) · [Windows 启动](#windows-启动) · [抖音登录](#抖音登录) · [配置模型](#配置模型) · [本地语音转写](#本地语音转写) · [GitHub 查询](#github-查询) · [第一次同步](#第一次同步) · [数据与隐私](#数据与隐私) · [常见问题](#常见问题)
 
 ![每日收藏界面，两条示例笔记分别展示了带 GitHub 仓库的技术教程和普通经验分享](docs/images/daily-collections.png)
 
@@ -21,16 +21,52 @@
 
 ## 快速开始
 
-准备一台 Mac、Git、uv 和 Google Chrome。项目使用 Python 3.11 或更新版本，Python 依赖版本已锁定。已经装好 Homebrew 的用户可以用 `brew install uv` 安装 uv。
+项目可在 **macOS** 上直接运行，也可在 **Windows** 上通过 **WSL 2（Ubuntu）** 运行。两种方式都使用 Python 3.11 或更新版本，并由 uv 安装锁定的依赖。
+
+### macOS 启动
+
+准备 Git 和 uv。如果使用 Homebrew，可运行 `brew install git uv`。在终端执行：
 
 ```bash
 git clone https://github.com/1028huli/douyin-learning-desk.git
 cd douyin-learning-desk
 uv sync --frozen
+.venv/bin/python -m playwright install chromium
 .venv/bin/python app.py
 ```
 
-浏览器打开 **[本地工作台](http://127.0.0.1:8732)**。以后也可以在 Finder 里双击「启动工作台.command」。终端窗口保持运行即可使用，在终端按 `Ctrl+C` 退出。
+以后也可以在 Finder 里双击「启动工作台.command」。
+
+### Windows 启动
+
+使用支持 WSL 图形应用的 Windows 11，或 Windows 10（内部版本 19044 及以上）。首次安装时，在管理员 PowerShell 运行：
+
+```powershell
+wsl --install -d Ubuntu-24.04
+```
+
+按提示重启并打开 Ubuntu，完成 Linux 用户初始化。如果已有 WSL，先用 `wsl -l -v` 确认 Ubuntu 运行在版本 2，必要时用 `wsl --update` 更新。手机号登录会弹出 Chromium 窗口，需要 WSL 的图形应用支持。[微软 WSL 图形应用指南](https://learn.microsoft.com/windows/wsl/tutorials/gui-apps)
+
+以下命令在 **Ubuntu 终端** 执行：
+
+```bash
+sudo apt update
+sudo apt install -y git curl
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+cd ~
+git clone https://github.com/1028huli/douyin-learning-desk.git
+cd douyin-learning-desk
+uv sync --frozen
+.venv/bin/python -m playwright install --with-deps chromium
+.venv/bin/python app.py
+```
+
+以后打开 Ubuntu，进入 `~/douyin-learning-desk`，再运行 `.venv/bin/python app.py`。Codex CLI、转写服务和模型文件也按 Ubuntu 环境配置，模型路径示例为 `/home/你的用户名/models/ggml-base.bin`。 [uv 安装说明](https://docs.astral.sh/uv/getting-started/installation/) · [Playwright 浏览器依赖](https://playwright.dev/python/docs/browsers)
+
+### 打开工作台
+
+在电脑浏览器打开 **[本地工作台](http://127.0.0.1:8732)**。Windows 用户可直接用 Edge 或 Chrome 打开这个地址。保持运行工作台的终端窗口开启，需要退出时按 `Ctrl+C`。
 
 只想浏览收藏和原作链接，完成抖音登录后即可同步。需要中文摘要和项目识别时，再配置多模态模型。处理带语音的视频还需要配置转写。
 
@@ -56,12 +92,12 @@ uv sync --frozen
 
 ## 本地语音转写
 
-视频分析需要 `ffmpeg` 和 `ffprobe`。在 macOS 上可用 Homebrew 安装 `ffmpeg`。然后在「设置 → 本地语音转写」选择一种方式。
+视频分析需要 `ffmpeg` 和 `ffprobe`。macOS 可运行 `brew install ffmpeg`，Windows 在 Ubuntu 终端运行 `sudo apt install ffmpeg`。然后在「设置 → 本地语音转写」选择一种方式。
 
 - **whisper.cpp 命令行**。确保终端能运行 `whisper-cli`，下载适合中文的多语言模型（例如 `ggml-base.bin`），把模型文件的完整路径填入「Whisper 模型文件」。[whisper.cpp 安装与模型下载](https://github.com/ggml-org/whisper.cpp#quick-start)
 - **本机转写服务**。先启动服务，再填写完整请求地址和服务使用的模型名，例如 `http://127.0.0.1:8080/v1/audio/transcriptions` 和 `whisper-1`。接口需接收名为 `file` 的 WAV 文件和 `model` 字段，并返回含 `text` 的 JSON。
 
-点击「测试短音频」，确认能看到识别文本。内置测试用 macOS 的 `say` 生成测试音频。
+在 macOS 上点击「测试短音频」可以验证转写。这个按钮使用系统的 `say` 生成测试音频。Windows 通过 WSL 运行时，保存设置后可同步并分析一条带语音的视频来验证转写。
 
 ## GitHub 查询
 
