@@ -25,7 +25,7 @@ DEFAULTS = {
     "github_token": "",
     "asr_mode": "cli",
     "asr_model": "",
-    "asr_url": "http://127.0.0.1:8080/v1/audio/transcriptions",
+    "asr_url": "http://127.0.0.1:8765/v1/audio/transcriptions",
     "asr_service_model": "whisper-1",
     "daily": "07:00",
     "time_field": "",

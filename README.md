@@ -104,7 +104,7 @@ uv sync --frozen
 | Linux（Ubuntu）或 Windows（WSL 2） | 在 Ubuntu 终端运行 `sudo apt install ffmpeg` |
 
 - **whisper.cpp 命令行**。确保终端能运行 `whisper-cli`，下载适合中文的多语言模型（例如 `ggml-base.bin`），把模型文件的完整路径填入「Whisper 模型文件」。[whisper.cpp 安装与模型下载](https://github.com/ggml-org/whisper.cpp#quick-start)
-- **本机转写服务**。先启动服务，再填写完整请求地址和服务使用的模型名，例如 `http://127.0.0.1:8080/v1/audio/transcriptions` 和 `whisper-1`。接口需接收名为 `file` 的 WAV 文件和 `model` 字段，并返回含 `text` 的 JSON。
+- **本机转写服务**。工作台预填 `http://127.0.0.1:8765/v1/audio/transcriptions`。先启动转写服务，再按服务实际监听的端口、接口路径和模型名填写设置。接口需接收名为 `file` 的 WAV 文件和 `model` 字段，并返回含 `text` 的 JSON。
 
 在 macOS 上点击「测试短音频」可验证转写，按钮会调用系统的 `say` 生成测试音频。Linux 和 Windows（WSL 2）用户可保存设置后，同步并分析一条带语音的视频来验证转写。
 
