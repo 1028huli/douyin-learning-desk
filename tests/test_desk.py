@@ -97,6 +97,40 @@ class DeskTest(unittest.TestCase):
         self.assertEqual(len(store.collection_view("unknown")), 2)
         self.assertEqual(len(store.collection_view("all")), 4)
 
+    def test_collection_search_date_range_and_pagination(self):
+        items = [
+            {**self.item(str(key)), "collected": "2026-01-11T00:00:00+08:00"}
+            for key in range(100, 121)
+        ]
+        unknown = self.item("200")
+        older = {**self.item("201"), "collected": "2026-01-09T23:59:59+08:00"}
+        store.index_items([*items, unknown, older])
+        for item in [*items, unknown, older]:
+            store.save_analysis(
+                item["id"], {**self.output(), "summary": f"Markdown 示例 {item['id']}"}
+            )
+
+        filters = dict(q="markdown", start="2026-01-10", end="2026-01-11",
+                       category="经验分享", tag="none")
+        first = self.client.get("/", query_string=filters).get_data(as_text=True)
+        self.assertEqual(first.count('class="entry"'), 20)
+        self.assertIn("共 21 条", first)
+        self.assertIn("Markdown 示例 120", first)
+        self.assertNotIn("Markdown 示例 100", first)
+        last = self.client.get("/", query_string={**filters, "p": 999}).get_data(as_text=True)
+        self.assertEqual(last.count('class="entry"'), 1)
+        self.assertIn("Markdown 示例 100", last)
+        self.assertIn("start=2026-01-10", last)
+        pending = self.client.get("/?time=unknown&q=markdown").get_data(as_text=True)
+        self.assertEqual(pending.count('class="entry"'), 1)
+        self.assertIn("Markdown 示例 200", pending)
+
+        item = items[0]
+        store.save_analysis(item["id"], self.output([{"name": "Editor Kit", "slug": "example/editor"}]))
+        found = self.client.get("/?q=EDITOR+KIT").get_data(as_text=True)
+        self.assertEqual(found.count('class="entry"'), 1)
+        self.assertIn("Editor Kit", found)
+
     def test_photo_without_github_survives_retry_and_cleans_files(self):
         def download(_, path):
             Image.new("RGB", (24, 24)).save(path, "PNG")
@@ -190,6 +224,36 @@ class DeskTest(unittest.TestCase):
         self.assertEqual(store.settings()["api_key"], "private-apikey")
         self.post("/settings", provider="anthropic", api_key="")
         self.assertEqual(store.settings()["provider"], "openai")
+
+    def test_model_autosave_is_scoped_and_used_by_tests(self):
+        self.post("/settings", api_key="old-key", daily="08:00")
+        rejected = self.post("/settings", group="model", base_url="https://gateway.example/v1")
+        self.assertEqual(rejected.status_code, 400)
+        self.assertEqual(store.settings()["base_url"], "")
+
+        saved = self.post(
+            "/settings", group="model", base_url="https://gateway.example/v1",
+            api_key="new-key", model="vision", daily="10:00",
+        )
+        self.assertEqual(saved.json["saved"], {"api_key": True})
+        self.assertEqual(store.settings()["daily"], "08:00")
+        self.assertNotIn("new-key", saved.get_data(as_text=True))
+        with (
+            patch.object(analysis, "list_models", return_value=["vision"]) as list_models,
+            patch.object(analysis, "vision_probe", return_value="识别成功") as probe,
+        ):
+            self.assertEqual(self.post("/test/models").json["models"], ["vision"])
+            self.assertEqual(list_models.call_args.args[0]["api_key"], "new-key")
+            self.assertEqual(list_models.call_args.args[0]["base_url"], "https://gateway.example/v1")
+            self.assertEqual(self.post("/test/ai").json["message"], "识别成功")
+            self.assertEqual(probe.call_args.args[0]["model"], "vision")
+
+        self.post("/settings", group="source", cookie="sample", time_field=store.CURSOR_TIME)
+        self.assertEqual(store.settings()["cookie"], "sample")
+        self.assertEqual(store.settings()["time_field"], "")
+        cleared = self.post("/settings", group="model", clear_api_key="on")
+        self.assertEqual(cleared.json["saved"], {"api_key": False})
+        self.assertEqual(store.settings()["api_key"], "")
 
     def test_video_without_speech_still_analyzes_frames(self):
         def movie(_, path):

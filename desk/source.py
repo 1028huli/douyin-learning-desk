@@ -109,7 +109,6 @@ def read_pages(config, *, single=False, after=0):
                 browser = pw.chromium.launch()
             context = browser.new_context(locale="zh-CN")
             context.add_cookies(cookies)
-            page = context.new_page()
             responses = []
             initial_cursor = after
             if single:
@@ -126,21 +125,28 @@ def read_pages(config, *, single=False, after=0):
                         params["cursor"] = str(initial_cursor)
                     route.fallback(post_data=urlencode(params))
 
-                page.route(
-                    "https://www.douyin.com/aweme/v1/web/aweme/listcollection/**",
-                    one_per_page,
-                )
-
-            def listen(response):
-                u = urlsplit(response.url)
+            def listen(request):
+                u = urlsplit(request.url)
                 if (
                     u.hostname in ("www.douyin.com", "douyin.com")
                     and u.path.rstrip("/") == "/aweme/v1/web/aweme/listcollection"
                 ):
-                    responses.append(response)
+                    response = request.response()
+                    if response is not None:
+                        responses.append(response)
 
-            page.on("response", listen)
-            page.goto(FAVORITES, wait_until="domcontentloaded", timeout=60000)
+            def open_favorites():
+                page = context.new_page()
+                if single:
+                    page.route(
+                        "https://www.douyin.com/aweme/v1/web/aweme/listcollection/**",
+                        one_per_page,
+                    )
+                page.on("requestfinished", listen)
+                page.goto(FAVORITES, wait_until="domcontentloaded", timeout=60000)
+                return page
+
+            page = open_favorites()
             seen = set()
             deadline = time.monotonic() + 45
             while True:
@@ -157,7 +163,8 @@ def read_pages(config, *, single=False, after=0):
                 try:
                     data = response.json()
                 except (ValueError, BrowserError):
-                    raise Problem("抖音收藏页未返回列表，请检查登录状态") from None
+                    kind = "逐条收藏分页" if single else "收藏列表"
+                    raise Problem(f"抖音{kind}返回了无法读取的响应（HTTP {response.status}）") from None
                 # An unavailable favorite can occupy an entire page on its own.
                 if data.get("aweme_list") is None and (
                     data.get("disabled_item_ids") or data.get("invalid_item_id_list")
@@ -194,8 +201,10 @@ def read_pages(config, *, single=False, after=0):
                     # The site can stop infinite scroll on an empty page. Its
                     # returned continuation still leads to the next visible item.
                     initial_cursor = cursor
+                    page.remove_listener("requestfinished", listen)
+                    page.close()
                     responses.clear()
-                    page.reload(wait_until="domcontentloaded", timeout=60000)
+                    page = open_favorites()
                 marker = (cursor, tuple(x["id"] for x in batch))
                 if marker not in seen:
                     seen.add(marker)

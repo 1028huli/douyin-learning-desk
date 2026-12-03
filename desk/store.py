@@ -95,9 +95,11 @@ def recover():
         )
 
 
-def settings():
-    with db() as c:
-        return {**DEFAULTS, **dict(c.execute("SELECT key,value FROM settings"))}
+def settings(conn=None):
+    if conn is None:
+        with db() as c:
+            return settings(c)
+    return {**DEFAULTS, **dict(conn.execute("SELECT key,value FROM settings"))}
 
 
 def records(rows):
@@ -153,47 +155,77 @@ def save_project(clue, project):
 
 
 def collection_view(day, category="", tag=""):
+    start = end = day if day not in ("all", "unknown") else ""
+    return collection_page(start=start, end=end, unknown=day == "unknown",
+                           category=category, tag=tag)["rows"]
+
+
+def collection_page(*, start="", end="", unknown=False, category="", tag="",
+                    keyword="", page=1, size=None):
+    params = {}
+    conditions = []
+    if unknown:
+        conditions.append("collected IS NULL")
+    else:
+        if start:
+            conditions.append("substr(collected,1,10) >= :start")
+            params["start"] = start
+        if end:
+            conditions.append("substr(collected,1,10) <= :end")
+            params["end"] = end
+    if category in CATEGORIES:
+        conditions.append("category = :category")
+        params["category"] = category
+    if tag in ("github", "none", "review", "working"):
+        conditions.append("tag = :tag")
+        params["tag"] = tag
+    if keyword:
+        conditions.append("""(
+            instr(lower(summary), :keyword) OR instr(lower(url), :keyword)
+            OR EXISTS(SELECT 1 FROM clues c WHERE c.item = i.id
+                AND (instr(lower(c.name), :keyword) OR instr(lower(c.slug), :keyword)))
+            OR EXISTS(SELECT 1 FROM links l WHERE l.item = i.id
+                AND instr(lower(l.slug), :keyword))
+        )""")
+        params["keyword"] = keyword.lower()
+    where = " WHERE " + " AND ".join(conditions) if conditions else ""
+    tagged_items = """WITH tagged AS (
+        SELECT items.*, CASE
+        WHEN EXISTS(SELECT 1 FROM links WHERE item=items.id) THEN 'github'
+        WHEN EXISTS(SELECT 1 FROM clues WHERE item=items.id) THEN 'review'
+        WHEN state='done' THEN 'none' ELSE 'working' END AS tag FROM items
+    )"""
+    base = " FROM tagged i" + where
     with db() as c:
-        params = []
-        conditions = []
-        if day == "unknown":
-            conditions.append("collected IS NULL")
-        elif day != "all":
-            conditions.append("substr(collected,1,10)=?")
-            params.append(day)
-        if category in CATEGORIES:
-            conditions.append("category=?")
-            params.append(category)
-        if tag in ("github", "none", "review", "working"):
-            conditions.append("tag=?")
-            params.append(tag)
-        where = (" WHERE " + " AND ".join(conditions)) if conditions else ""
-        rows = records(
-            c.execute(
-                """SELECT * FROM (SELECT i.*, CASE
-            WHEN EXISTS(SELECT 1 FROM links WHERE item=i.id) THEN 'github'
-            WHEN EXISTS(SELECT 1 FROM clues WHERE item=i.id) THEN 'review'
-            WHEN state='done' THEN 'none' ELSE 'working' END tag FROM items i)"""
-                + where
-                + " ORDER BY collected DESC,id DESC",
-                params,
-            )
-        )
+        c.execute("BEGIN")
+        total = c.execute(tagged_items + " SELECT COUNT(*)" + base, params).fetchone()[0]
+        pages = max(1, (total + size - 1) // size) if size else 1
+        page = max(1, min(page, pages))
+        query = tagged_items + " SELECT i.*" + base + " ORDER BY collected DESC, id DESC"
+        if size:
+            query += " LIMIT :size OFFSET :offset"
+            params.update(size=size, offset=(page - 1) * size)
+        rows = records(c.execute(query, params))
         by_id = {r["id"]: r for r in rows}
         for row in rows:
             row.update(projects=[], clues=[])
         if rows:
+            items_clause = ""
+            ids = ()
+            if size:
+                ids = tuple(by_id)
+                items_clause = " WHERE item IN (" + ",".join("?" for _ in ids) + ")"
             for link in c.execute(
-                "SELECT item,p.* FROM links JOIN projects p USING(slug)"
+                "SELECT item,p.* FROM links JOIN projects p USING(slug)" + items_clause, ids
             ):
                 if link["item"] in by_id:
                     by_id[link["item"]]["projects"].append(dict(link))
-            for clue in c.execute("SELECT * FROM clues"):
+            for clue in c.execute("SELECT * FROM clues" + items_clause, ids):
                 if clue["item"] in by_id:
                     by_id[clue["item"]]["clues"].append(
                         {**dict(clue), "options": json.loads(clue["options"])}
                     )
-        return rows
+        return {"rows": rows, "total": total, "number": page, "pages": pages}
 
 
 def library(category="", opened=""):

@@ -1,8 +1,10 @@
+import asyncio
 import base64
 import io
 import json
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -31,13 +33,154 @@ def safe_slug(value):
     return None
 
 
-def call(config, instruction, content, images=()):
-    if not config["api_key"] or not config["model"]:
-        raise Problem("请先配置多模态模型和 API Key")
+def model_configured(config):
+    return config["provider"] == "codex_cli" or bool(config["api_key"] and config["model"])
+
+
+def parse_model_result(raw):
+    try:
+        raw = re.sub(
+            r"^\s*```(?:json)?\s*|\s*```\s*$", "", raw.strip(), flags=re.IGNORECASE
+        )
+        result = json.loads(raw)
+        if not isinstance(result, dict):
+            raise TypeError()
+        return result
+    except (ValueError, AttributeError, TypeError):
+        raise Problem("模型返回格式异常，未保存分类结论") from None
+
+
+def call_codex_cli(config, instruction, content, images):
+    with tempfile.TemporaryDirectory(prefix="desk-codex-") as work:
+        output = Path(work) / "result.txt"
+        args = [
+            "codex", "exec", "--ignore-user-config", "--ephemeral",
+            "--skip-git-repo-check", "--sandbox", "read-only",
+            "--disable", "shell_tool", "-c", "approval_policy=never",
+            "-c", 'web_search="disabled"', "--color", "never",
+            "--output-last-message", str(output),
+        ]
+        if config["model"]:
+            args.append("--model=" + config["model"])
+        for i, image in enumerate(images):
+            path = Path(work) / f"image-{i}.jpg"
+            path.write_bytes(image)
+            args.append("--image=" + str(path))
+        try:
+            result = subprocess.run(
+                [*args, "-"], input=f"{instruction}\n\n素材内容\n{content}",
+                cwd=work, text=True, capture_output=True, timeout=180, check=False,
+            )
+        except FileNotFoundError:
+            raise Problem("找不到本机 Codex CLI，请检查 codex 是否在 PATH 中") from None
+        except subprocess.TimeoutExpired:
+            raise Problem("本机 Codex CLI 分析超时") from None
+        except OSError:
+            raise Problem("无法启动本机 Codex CLI") from None
+        if result.returncode != 0 or not output.is_file():
+            raise Problem("本机 Codex CLI 调用失败，请检查登录状态及模型可用性")
+        return parse_model_result(output.read_text(encoding="utf-8"))
+
+
+def api_connection(config):
     anth = config["provider"] == "anthropic"
     base = config["base_url"].rstrip("/") or (
         "https://api.anthropic.com/v1" if anth else "https://api.openai.com/v1"
     )
+    headers = (
+        {"x-api-key": config["api_key"], "anthropic-version": "2023-06-01"}
+        if anth
+        else {"Authorization": "Bearer " + config["api_key"]}
+    )
+    return anth, base, headers
+
+
+def list_codex_models():
+    async def fetch():
+        process = await asyncio.create_subprocess_exec(
+            "codex", "app-server", "-c", 'model_provider="openai"',
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+
+        async def send(**message):
+            process.stdin.write((json.dumps(message) + "\n").encode())
+            await process.stdin.drain()
+
+        try:
+            async with asyncio.timeout(15):
+                await send(id=1, method="initialize", params={
+                    "clientInfo": {"name": "douyin_learning_desk", "version": "0.1.0"}
+                })
+                await send(method="initialized")
+                models = []
+                cursor = None
+                request_id = 2
+                while True:
+                    params = {"limit": 100}
+                    if cursor:
+                        params["cursor"] = cursor
+                    await send(id=request_id, method="model/list", params=params)
+                    while line := await process.stdout.readline():
+                        reply = json.loads(line)
+                        if reply.get("id") == request_id:
+                            break
+                    else:
+                        raise ValueError("Codex app-server disconnected")
+                    page = reply["result"]
+                    models.extend(
+                        item["model"] for item in page["data"]
+                        if "image" in item.get("inputModalities", [])
+                    )
+                    cursor = page.get("nextCursor")
+                    if not cursor:
+                        return list(dict.fromkeys(models))
+                    request_id += 1
+        finally:
+            if process.returncode is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+            await process.wait()
+
+    try:
+        return asyncio.run(fetch())
+    except FileNotFoundError:
+        raise Problem("找不到本机 Codex CLI，可留空使用默认模型") from None
+    except (OSError, TimeoutError, KeyError, ValueError, TypeError):
+        raise Problem("无法读取本机 Codex 模型列表，可留空使用默认模型") from None
+
+
+def list_models(config):
+    _, base, headers = api_connection(config)
+    try:
+        response = requests.get(
+            base + "/models", headers=headers, timeout=(5, 15), allow_redirects=False
+        )
+        if response.status_code != 200:
+            raise Problem(f"模型列表接口返回 HTTP {response.status_code}，可手动填写模型 ID")
+        entries = response.json()["data"]
+        if not isinstance(entries, list):
+            raise TypeError()
+        return sorted({
+            entry["id"] for entry in entries
+            if isinstance(entry, dict)
+            and isinstance(entry.get("id"), str)
+            and entry["id"].strip()
+        })
+    except requests.RequestException:
+        raise Problem("无法读取模型列表，请检查接口地址或手动填写模型 ID") from None
+    except (KeyError, TypeError, ValueError):
+        raise Problem("模型列表格式不兼容，可手动填写模型 ID") from None
+
+
+def call(config, instruction, content, images=()):
+    if config["provider"] == "codex_cli":
+        return call_codex_cli(config, instruction, content, images)
+    if not model_configured(config):
+        raise Problem("请先配置多模态模型和 API Key")
+    anth, base, headers = api_connection(config)
     parts = [{"type": "text", "text": content or "请分析所附图片。"}]
     for image in images:
         encoded = base64.b64encode(image).decode("ascii")
@@ -59,11 +202,6 @@ def call(config, instruction, content, images=()):
                     "image_url": {"url": "data:image/jpeg;base64," + encoded},
                 }
             )
-    headers = (
-        {"x-api-key": config["api_key"], "anthropic-version": "2023-06-01"}
-        if anth
-        else {"Authorization": "Bearer " + config["api_key"]}
-    )
     messages = [{"role": "user", "content": parts}]
     body = {"model": config["model"], "messages": messages}
     if anth:
@@ -88,13 +226,7 @@ def call(config, instruction, content, images=()):
             if anth
             else data["choices"][0]["message"]["content"]
         )
-        raw = re.sub(
-            r"^\s*```(?:json)?\s*|\s*```\s*$", "", raw.strip(), flags=re.IGNORECASE
-        )
-        result = json.loads(raw)
-        if not isinstance(result, dict):
-            raise TypeError()
-        return result
+        return parse_model_result(raw)
     except requests.RequestException:
         raise Problem("模型连接失败，请检查接口地址与网络") from None
     except (KeyError, IndexError, ValueError, AttributeError, TypeError):

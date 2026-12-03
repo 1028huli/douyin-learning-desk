@@ -5,6 +5,7 @@ import secrets
 import tempfile
 import threading
 from contextlib import closing
+from datetime import date
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -61,7 +62,9 @@ def protect():
 
 @app.errorhandler(Problem)
 def problem(exc):
-    if request.path.startswith("/test/"):
+    if request.path.startswith("/test/") or (
+        request.path == "/settings" and "group" in request.form
+    ):
         return jsonify(message=str(exc)), 400
     flash(str(exc), "error")
     return redirect(
@@ -89,20 +92,46 @@ def status():
     }
 
 
+def filter_date(value):
+    if value:
+        try:
+            if date.fromisoformat(value).isoformat() == value:
+                return value
+        except ValueError:
+            pass
+        abort(400)
+    return ""
+
+
 @app.get("/")
 def home():
-    day = request.args.get("day") or store.yesterday()
-    if day not in ("all", "unknown") and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
-        abort(400)
-    category, tag = request.args.get("category", ""), request.args.get("tag", "")
-    rows = store.collection_view(day, category, tag)
+    start = filter_date(request.args.get("start", ""))
+    end = filter_date(request.args.get("end", ""))
+    time_filter = request.args.get("time", "")
+    legacy_day = request.args.get("day", "")
+    if not (start or end or time_filter) and legacy_day and legacy_day != "all":
+        if legacy_day == "unknown":
+            time_filter = "unknown"
+        else:
+            start = end = filter_date(legacy_day)
+    if time_filter == "unknown":
+        start = end = ""
+    elif start and end and start > end:
+        start, end = end, start
+    filters = dict(start=start, end=end, time=time_filter,
+                   category=request.args.get("category", ""),
+                   tag=request.args.get("tag", ""),
+                   q=request.args.get("q", "").strip()[:200])
+    size = 20
+    result = store.collection_page(
+        start=start, end=end, unknown=time_filter == "unknown",
+        category=filters["category"], tag=filters["tag"], keyword=filters["q"],
+        page=request.args.get("p", default=1, type=int), size=size,
+    )
     return render_template(
-        "home.html",
-        page="home",
-        rows=rows,
-        day=day,
-        category=category,
-        tag=tag,
+        "home.html", page="home", filters=filters, result=result, size=size,
+        today=store.now().date().isoformat(),
+        filter_args={key: value for key, value in filters.items() if value},
         **status(),
     )
 
@@ -197,7 +226,11 @@ def confirm(key):
 def sync():
     worker.start()
     flash("已启动同步")
-    return redirect(url_for("home", day=request.form.get("day") or store.yesterday()))
+    params = {key: request.args[key] for key in ("start", "end", "time", "category", "tag", "q", "p")
+              if request.args.get(key)}
+    if request.form.get("day") and not params:
+        params["day"] = request.form["day"]
+    return redirect(url_for("home", **params))
 
 
 @app.get("/status")
@@ -205,62 +238,92 @@ def run_status():
     return jsonify(status())
 
 
+def validate_model_base(value):
+    try:
+        base = urlsplit(value)
+        valid = (
+            base.hostname
+            and not base.username and not base.password
+            and not base.query and not base.fragment
+            and (base.scheme == "https"
+                 or (base.scheme == "http" and base.hostname in ("localhost", "127.0.0.1", "::1")))
+        )
+    except ValueError:
+        valid = False
+    if value and not valid:
+        raise Problem("模型网关需要 HTTPS 或本机 HTTP 地址")
+
+
+SETTING_GROUPS = {
+    "source": ("cookie",),
+    "model": ("provider", "model", "api_key", "base_url"),
+    "asr": ("asr_mode", "asr_model", "asr_url", "asr_service_model"),
+    "github": ("github_token",),
+}
+
+
+def save_settings(keys, form):
+    changed_field = False
+    try:
+        with db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            cfg = store.settings(c)
+            updates = {key: form.get(key, cfg[key]).strip() for key in keys}
+            for key in store.SECRETS:
+                if key in updates:
+                    if form.get("clear_" + key):
+                        updates[key] = ""
+                    elif not updates[key]:
+                        updates[key] = cfg[key]
+            merged = {**cfg, **updates}
+            if (
+                merged["provider"] != "codex_cli"
+                and cfg["api_key"]
+                and not form.get("api_key", "").strip()
+                and (cfg["provider"], cfg["base_url"])
+                != (merged["provider"], merged["base_url"])
+                and merged["api_key"]
+            ):
+                raise Problem("切换模型服务时请填写新服务的密钥，或勾选清除旧密钥")
+            if merged["provider"] not in ("openai", "anthropic", "codex_cli") or merged[
+                "asr_mode"
+            ] not in ("cli", "service"):
+                raise Problem("服务类型无效")
+            if merged["time_field"] not in (
+                "",
+                store.CURSOR_TIME,
+                *store.TIME_FIELDS,
+            ) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", merged["daily"]):
+                raise Problem("收藏时间字段或定时时间无效")
+            validate_model_base(merged["base_url"])
+            if merged["time_field"] != cfg["time_field"]:
+                if not worker.lock.acquire(blocking=False):
+                    raise Problem("同步正在运行，完成后可修改收藏时间字段")
+                changed_field = True
+            c.executemany(
+                "INSERT OR REPLACE INTO settings VALUES(?,?)", updates.items()
+            )
+            if changed_field:
+                c.execute("UPDATE items SET collected=NULL")
+                c.execute("DELETE FROM meta WHERE key LIKE 'dates_%'")
+            return {key: bool(merged[key]) for key in store.SECRETS if key in updates}
+    finally:
+        if changed_field:
+            worker.lock.release()
+
+
 @app.route("/settings", methods=["GET", "POST"])
 def settings():
-    cfg = store.settings()
     if request.method == "POST":
-        updates = {k: request.form.get(k, cfg[k]).strip() for k in store.DEFAULTS}
-        for k in store.SECRETS:
-            if request.form.get("clear_" + k):
-                updates[k] = ""
-            elif not updates[k]:
-                updates[k] = cfg[k]
-        if (
-            cfg["api_key"]
-            and not request.form.get("api_key")
-            and (cfg["provider"], cfg["base_url"])
-            != (updates["provider"], updates["base_url"])
-            and updates["api_key"]
-        ):
-            raise Problem("切换模型服务时请填写新服务的密钥，或勾选清除旧密钥")
-        if updates["provider"] not in ("openai", "anthropic") or updates[
-            "asr_mode"
-        ] not in ("cli", "service"):
-            raise Problem("服务类型无效")
-        if updates["time_field"] not in (
-            "",
-            store.CURSOR_TIME,
-            *store.TIME_FIELDS,
-        ) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", updates["daily"]):
-            raise Problem("收藏时间字段或定时时间无效")
-        base = urlsplit(updates["base_url"])
-        if updates["base_url"] and (
-            not base.hostname
-            or (
-                base.scheme != "https"
-                and not (
-                    base.scheme == "http"
-                    and base.hostname in ("localhost", "127.0.0.1", "::1")
-                )
-            )
-        ):
-            raise Problem("模型网关需要 HTTPS 或本机 HTTP 地址")
-        changed_field = updates["time_field"] != cfg["time_field"]
-        if changed_field and not worker.lock.acquire(blocking=False):
-            raise Problem("同步正在运行，完成后可修改收藏时间字段")
-        try:
-            with db() as c:
-                c.executemany(
-                    "INSERT OR REPLACE INTO settings VALUES(?,?)", updates.items()
-                )
-                if changed_field:
-                    c.execute("UPDATE items SET collected=NULL")
-                    c.execute("DELETE FROM meta WHERE key LIKE 'dates_%'")
-        finally:
-            if changed_field:
-                worker.lock.release()
+        if "group" in request.form:
+            keys = SETTING_GROUPS.get(request.form["group"])
+            if keys is None:
+                raise Problem("无效的设置分组")
+            return jsonify(message="设置已保存", saved=save_settings(keys, request.form))
+        save_settings(store.DEFAULTS, request.form)
         flash("设置已保存")
         return redirect(url_for("settings"))
+    cfg = store.settings()
     visible = {k: v for k, v in cfg.items() if k not in store.SECRETS}
     return render_template(
         "settings.html",
@@ -274,6 +337,31 @@ def settings():
 @app.post("/test/<kind>")
 def test(kind):
     config = store.settings()
+    if kind == "models":
+        provider = request.form.get("provider", config["provider"]).strip()
+        base_url = request.form.get("base_url", config["base_url"]).strip()
+        if provider == "codex_cli":
+            models = analysis.list_codex_models()
+            return jsonify(models=models, message=(
+                f"读取到 {len(models)} 个支持图片的 Codex 模型"
+                if models else "未返回支持图片的模型，可留空使用默认模型"
+            ))
+        if provider not in ("openai", "anthropic"):
+            raise Problem("请选择 API 服务商")
+        validate_model_base(base_url)
+        api_key = request.form.get("api_key", "").strip()
+        if not api_key and not request.form.get("clear_api_key"):
+            if (provider, base_url) == (config["provider"], config["base_url"]):
+                api_key = config["api_key"]
+            elif config["api_key"]:
+                raise Problem("服务商或接口地址已修改，请填写该接口的 API Key")
+        models = analysis.list_models(
+            {"provider": provider, "base_url": base_url, "api_key": api_key}
+        )
+        return jsonify(models=models, message=(
+            f"读取到 {len(models)} 个模型，请选择支持图片输入的模型"
+            if models else "接口没有返回模型，可手动填写模型 ID"
+        ))
     if kind == "ai":
         msg = analysis.vision_probe(config)
     elif kind == "source":

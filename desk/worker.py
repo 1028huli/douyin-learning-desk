@@ -158,7 +158,7 @@ def sync(run_id, config):
             "SELECT indexed FROM runs WHERE id=?", (run_id,)
         ).fetchone()[0]
     incomplete = bool(errors)
-    if config["api_key"] and config["model"]:
+    if analysis.model_configured(config):
         target = store.yesterday()
 
         def priority(item):
@@ -219,7 +219,7 @@ def start(scheduled=False, projects_only=False):
         raise Problem("已有任务运行中")
     try:
         config = store.settings()
-        if projects_only and not (config["api_key"] and config["model"]):
+        if projects_only and not analysis.model_configured(config):
             raise Problem("请先配置 AI 模型")
         if not projects_only and not config["cookie"]:
             raise Problem("请先到设置页配置抖音 Cookie")

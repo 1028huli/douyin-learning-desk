@@ -1,72 +1,121 @@
 {% extends "base.html" %}
 {% block title %}每日收藏{% endblock %}
+{% block toolbar %}
+    <details class="notification-menu">
+        <summary aria-label="{{ '通知，有待确认收藏' if unknown else '通知' }}">
+            <span class="notification-bell" aria-hidden="true"></span>
+            {% if unknown %}<span class="notification-dot" aria-hidden="true"></span>{% endif %}
+        </summary>
+        <section class="notification-panel" aria-label="通知">
+            <h2>通知</h2>
+            {% if unknown %}
+                <div class="notification-item">
+                    <p><strong>{{ unknown }} 条</strong>收藏的时间待确认</p>
+                    <a href="{{ url_for('home', time='unknown') }}">查看记录 <span aria-hidden="true">→</span></a>
+                </div>
+            {% else %}
+                <p class="notification-empty">暂无通知</p>
+            {% endif %}
+        </section>
+    </details>
+{% endblock %}
 {% block main %}
-    <header>
-        <div>
-            <p class="eyebrow">收藏记录</p>
-            <h1>每日收藏</h1>
-        </div>
-        <form method="post" action="/sync">
+    <header class="page-heading">
+        <h1>每日收藏</h1>
+        <form method="post" action="{{ url_for('sync', p=result.number, **filter_args) }}">
             <input type="hidden" name="csrf" value="{{ csrf }}">
-            <input type="hidden" name="day" value="{{ day }}">
             <button class="primary"
-                    {% if run and run.state=='running' %}disabled{% endif %}>{{ '同步中…' if run and run.state=='running' else '立即同步' }}</button>
+                    {% if run and run.state=='running' %}disabled{% endif %}>
+                <span class="sync-icon" aria-hidden="true">⟳</span>
+                {{ '同步中…' if run and run.state=='running' else '立即同步' }}
+            </button>
         </form>
     </header>
     {% if run %}
-        <div class="notice" id="run" data-state="{{ run.state }}">
-            <b>{{ {'running':'同步中','done':'同步完成','partial':'部分完成','error':'同步失败','interrupted':'同步已中断'}.get(run.state) }}</b>　<span>{{ run.message }}</span> <small>{{ run.started[5:16]|replace('T', ' ') }}</small>
+        <div class="notice notice-sync" id="run" data-state="{{ run.state }}" role="status">
+            <span class="notice-symbol" aria-hidden="true">⟳</span>
+            <p class="notice-message">
+                <strong>{{ {'running':'同步中','done':'同步完成','partial':'部分完成','error':'同步失败','interrupted':'同步已中断'}.get(run.state) }}</strong>
+                <span data-run-message>{{ run.message }}</span>
+            </p>
+            <time datetime="{{ run.started }}">{{ run.started[5:16]|replace('T', ' ') }}</time>
         </div>
     {% endif %}
-    {% if unknown and day!="unknown" %}
-        <a class="unknown" href="/?day=unknown">{{ unknown }} 条收藏的时间待确认，查看记录</a>
-    {% endif %}
-    <div class="panel">
-        <div class="tabs">
-            {% for val,title in [(yesterday,'昨日收藏'),('all','全部收藏'),('unknown','时间待确认')] %}
-                <a href="{{ url_for('home',day=val,tag=tag,category=category) }}"
-                   class="{{ 'active' if day==val }}">{{ title }}</a>
+    <form class="panel filters collection-filters" method="get" action="{{ url_for('home') }}">
+        <label class="search-field">
+            搜索收藏
+            <input type="search" name="q" value="{{ filters.q }}" maxlength="200"
+                   placeholder="搜索摘要、项目或作品链接">
+        </label>
+        <div class="range-field">
+            <span id="range-label">收藏时间范围</span>
+            <details class="range-picker" data-today="{{ today }}">
+                <summary aria-labelledby="range-label range-display">
+                    <span id="range-display">{{ (filters.start or '不限起始') ~ ' 至 ' ~ (filters.end or '不限结束') if filters.start or filters.end else '开始日期  至  结束日期' }}</span>
+                    <span class="calendar-icon" aria-hidden="true"></span>
+                </summary>
+                <div class="range-panel">
+                    <div class="range-inputs">
+                        <label>开始日期<input type="date" name="start" value="{{ filters.start }}"></label>
+                        <label>结束日期<input type="date" name="end" value="{{ filters.end }}"></label>
+                    </div>
+                    <div class="range-calendar" hidden>
+                        <div class="calendar-heading">
+                            <button type="button" class="calendar-arrow" data-month="-1" aria-label="上一个月">‹</button>
+                            <div class="calendar-labels" aria-live="polite"></div>
+                            <button type="button" class="calendar-arrow" data-month="1" aria-label="下一个月">›</button>
+                        </div>
+                        <div class="calendar-months"></div>
+                    </div>
+                    <div class="range-footer">
+                        <div class="range-presets" hidden>
+                            <button type="button" data-days="0">昨天</button>
+                            <button type="button" data-days="7">最近 7 天</button>
+                            <button type="button" data-days="">清空</button>
+                        </div>
+                        <button type="submit" class="primary">确定</button>
+                    </div>
+                </div>
+            </details>
+        </div>
+        <label>
+            时间状态<select name="time">
+                <option value="">全部</option>
+                <option value="unknown" {{ 'selected' if filters.time=='unknown' }}>时间待确认</option>
+            </select>
+        </label>
+        <label>
+            GitHub 标记<select name="tag">
+            <option value="">全部标记</option>
+            {% for k,v in tags.items() %}
+                <option value="{{ k }}" {{ 'selected' if filters.tag==k }}>{{ v }}</option>
             {% endfor %}
+            </select>
+        </label>
+        <label>
+            内容分类<select name="category">
+            <option value="">全部分类</option>
+            {% for c in categories %}
+                <option {{ 'selected' if filters.category==c }}>{{ c }}</option>
+            {% endfor %}
+            </select>
+        </label>
+        <div class="filter-actions">
+            <button class="primary">筛选</button>
+            <a class="secondary" href="{{ url_for('home') }}">重置</a>
         </div>
-        <form class="filters" method="get">
-            <label>
-                收藏日期<input type="date"
-                           name="day"
-                           value="{{ day if day not in ['all','unknown'] else '' }}">
-                {% if day in ["all","unknown"] %}
-                    <input type="hidden" data-fallback value="{{ day }}">
-                {% endif %}
-            </label>
-            <label>
-                GitHub 标记<select name="tag">
-                <option value="">全部标记</option>
-                {% for k,v in tags.items() %}
-                    <option value="{{ k }}" {{ 'selected' if tag==k }}>{{ v }}</option>
-                {% endfor %}
-                </select>
-            </label>
-            <label>
-                内容分类<select name="category">
-                <option value="">全部分类</option>
-                {% for c in categories %}
-                    <option {{ 'selected' if category==c }}>{{ c }}</option>
-                {% endfor %}
-                </select>
-            </label>
-            <button>筛选</button>
-        </form>
-    </div>
+    </form>
     <div class="section-heading">
-        <h2>{{ '全部收藏' if day=='all' else '时间待确认' if day=='unknown' else day.replace('-', ' / ') }}</h2>
-        <span>{{ rows|length }} 条收藏</span>
+        <h2>收藏列表</h2>
+        <span>共 {{ result.total }} 条</span>
     </div>
-    {% if tag=="review" and rows %}
+    {% if filters.tag=="review" and result.rows %}
         <form class="retry" method="post" action="/projects/retry">
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <button>重试 GitHub 查询</button>
         </form>
     {% endif %}
-    {% for r in rows %}
+    {% for r in result.rows %}
         <article class="entry">
             <div class="entry-head">
                 <span class="badge {{ r.tag }}">{{ '分析失败' if r.state=='error' else tags[r.tag] }}</span>
@@ -111,7 +160,7 @@
         </article>
     {% else %}
         <section class="empty">
-            <div class="bookmark" aria-hidden="true"></div>
+            <div class="empty-art" aria-hidden="true"><span></span></div>
             {% if not indexed and not run %}
                 <h3>还没有同步收藏</h3>
                 <p>先连接抖音账号，首次同步后即可在这里查看收藏。</p>
@@ -122,11 +171,40 @@
             {% elif run and run.state=="running" %}
                 <h3>正在同步收藏</h3>
                 <p>读取和分析进度会自动更新。</p>
+                <div class="progress" aria-hidden="true"></div>
             {% else %}
-                <h3>{{ '当前筛选没有匹配记录' if tag or category else '这里还没有收藏' }}</h3>
-                <p>可以切换日期，或查看全部收藏记录。</p>
-                <a href="/?day=all">查看全部收藏</a>
+                <h3>{{ '当前筛选没有匹配记录' if filter_args else '这里还没有收藏' }}</h3>
+                {% if filter_args %}
+                    <p>可以调整搜索词或筛选条件。</p>
+                    <a href="{{ url_for('home') }}">清除筛选</a>
+                {% endif %}
             {% endif %}
         </section>
     {% endfor %}
+    {% if result.pages > 1 %}
+        <nav class="pagination" aria-label="收藏分页">
+            <span class="page-count">第 {{ (result.number - 1) * size + 1 }}–{{ [(result.number * size), result.total]|min }} 条</span>
+            <div class="page-controls">
+                {% if result.number > 1 %}
+                    <a href="{{ url_for('home', p=result.number - 1, **filter_args) }}" aria-label="上一页">‹</a>
+                {% else %}
+                    <span aria-disabled="true" aria-label="上一页">‹</span>
+                {% endif %}
+                {% for n in range(1, result.pages + 1) %}
+                    {% if n == result.number %}
+                        <span class="current-page" aria-current="page">{{ n }}</span>
+                    {% elif n == 1 or n == result.pages or (n - result.number)|abs <= 1 %}
+                        <a href="{{ url_for('home', p=n, **filter_args) }}" aria-label="第 {{ n }} 页">{{ n }}</a>
+                    {% elif n == result.number - 2 or n == result.number + 2 %}
+                        <span aria-hidden="true">…</span>
+                    {% endif %}
+                {% endfor %}
+                {% if result.number < result.pages %}
+                    <a href="{{ url_for('home', p=result.number + 1, **filter_args) }}" aria-label="下一页">›</a>
+                {% else %}
+                    <span aria-disabled="true" aria-label="下一页">›</span>
+                {% endif %}
+            </div>
+        </nav>
+    {% endif %}
 {% endblock %}
