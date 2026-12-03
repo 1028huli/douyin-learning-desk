@@ -4,7 +4,7 @@
 
 这是一个在本机运行的个人工作台。连接抖音后，可以按收藏日期回看视频和图文，打开原作。配置多模态模型后，工作台会生成中文摘要，并把识别到的 GitHub 仓库关联回推荐它的作品。
 
-[macOS 启动](#macos-启动) · [Windows 启动](#windows-启动) · [抖音登录](#抖音登录) · [配置模型](#配置模型) · [本地语音转写](#本地语音转写) · [GitHub 查询](#github-查询) · [第一次同步](#第一次同步) · [数据与隐私](#数据与隐私) · [常见问题](#常见问题)
+[macOS 启动](#macos-启动) · [Windows 启动](#windows-启动) · [Linux 启动](#linux-启动) · [抖音登录](#抖音登录) · [配置模型](#配置模型) · [本地语音转写](#本地语音转写) · [GitHub 查询](#github-查询) · [第一次同步](#第一次同步) · [数据与隐私](#数据与隐私) · [常见问题](#常见问题)
 
 ![每日收藏界面，两条示例笔记分别展示了带 GitHub 仓库的技术教程和普通经验分享](docs/images/daily-collections.png)
 
@@ -21,7 +21,7 @@
 
 ## 快速开始
 
-项目可在 **macOS** 上直接运行，也可在 **Windows** 上通过 **WSL 2（Ubuntu）** 运行。两种方式都使用 Python 3.11 或更新版本，并由 uv 安装锁定的依赖。
+项目可在 **macOS** 和 **Linux** 上直接运行，**Windows** 可通过 **WSL 2（Ubuntu）** 运行。各平台均使用 Python 3.11 或更新版本，由 uv 安装锁定的依赖。
 
 ### macOS 启动
 
@@ -47,7 +47,11 @@ wsl --install -d Ubuntu-24.04
 
 按提示重启并打开 Ubuntu，完成 Linux 用户初始化。如果已有 WSL，先用 `wsl -l -v` 确认 Ubuntu 运行在版本 2，必要时用 `wsl --update` 更新。手机号登录会弹出 Chromium 窗口，需要 WSL 的图形应用支持。[微软 WSL 图形应用指南](https://learn.microsoft.com/windows/wsl/tutorials/gui-apps)
 
-以下命令在 **Ubuntu 终端** 执行：
+初始化后，在 **Ubuntu 终端**执行下面的 [Linux 启动命令](#linux-启动)。Codex CLI、转写服务和模型文件也按 Ubuntu 环境配置。
+
+### Linux 启动
+
+以 Ubuntu 为例，在终端执行以下命令。手机号登录会弹出 Chromium 窗口，需要桌面图形环境。
 
 ```bash
 sudo apt update
@@ -62,7 +66,7 @@ uv sync --frozen
 .venv/bin/python app.py
 ```
 
-以后打开 Ubuntu，进入 `~/douyin-learning-desk`，再运行 `.venv/bin/python app.py`。Codex CLI、转写服务和模型文件也按 Ubuntu 环境配置，模型路径示例为 `/home/你的用户名/models/ggml-base.bin`。 [uv 安装说明](https://docs.astral.sh/uv/getting-started/installation/) · [Playwright 浏览器依赖](https://playwright.dev/python/docs/browsers)
+以后打开终端，进入 `~/douyin-learning-desk`，再运行 `.venv/bin/python app.py`。[uv 安装说明](https://docs.astral.sh/uv/getting-started/installation/) · [Playwright 浏览器依赖](https://playwright.dev/python/docs/browsers)
 
 ### 打开工作台
 
@@ -92,12 +96,17 @@ uv sync --frozen
 
 ## 本地语音转写
 
-视频分析需要 `ffmpeg` 和 `ffprobe`。macOS 可运行 `brew install ffmpeg`，Windows 在 Ubuntu 终端运行 `sudo apt install ffmpeg`。然后在「设置 → 本地语音转写」选择一种方式。
+视频分析需要 `ffmpeg` 和 `ffprobe`。按系统安装后，在「设置 → 本地语音转写」选择一种方式。
+
+| 系统 | 安装命令 |
+| --- | --- |
+| macOS | `brew install ffmpeg` |
+| Linux（Ubuntu）或 Windows（WSL 2） | 在 Ubuntu 终端运行 `sudo apt install ffmpeg` |
 
 - **whisper.cpp 命令行**。确保终端能运行 `whisper-cli`，下载适合中文的多语言模型（例如 `ggml-base.bin`），把模型文件的完整路径填入「Whisper 模型文件」。[whisper.cpp 安装与模型下载](https://github.com/ggml-org/whisper.cpp#quick-start)
 - **本机转写服务**。先启动服务，再填写完整请求地址和服务使用的模型名，例如 `http://127.0.0.1:8080/v1/audio/transcriptions` 和 `whisper-1`。接口需接收名为 `file` 的 WAV 文件和 `model` 字段，并返回含 `text` 的 JSON。
 
-在 macOS 上点击「测试短音频」可以验证转写。这个按钮使用系统的 `say` 生成测试音频。Windows 通过 WSL 运行时，保存设置后可同步并分析一条带语音的视频来验证转写。
+在 macOS 上点击「测试短音频」可验证转写，按钮会调用系统的 `say` 生成测试音频。Linux 和 Windows（WSL 2）用户可保存设置后，同步并分析一条带语音的视频来验证转写。
 
 ## GitHub 查询
 
