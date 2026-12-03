@@ -30,6 +30,20 @@ class DeskTest(unittest.TestCase):
     def post(self, path, **data):
         return self.client.post(path, data={"csrf": self.csrf, **data})
 
+    def test_douyin_connection_saves_only_after_reading_favorites(self):
+        path = "/settings/douyin/connect"
+        self.post("/settings", group="source", cookie="sessionid=old")
+        self.assertEqual(self.client.post(path).status_code, 403)
+        with patch.object(source, "connect_douyin", return_value="sessionid=new"):
+            with patch.object(source, "read_pages", side_effect=store.Problem("读取失败")):
+                self.assertEqual(self.post(path).status_code, 400)
+                self.assertEqual(store.settings()["cookie"], "sessionid=old")
+            with patch.object(source, "read_pages", return_value=(p for p in [([], 0, False)])):
+                response = self.post(path)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(b"sessionid", response.data)
+        self.assertEqual(store.settings()["cookie"], "sessionid=new")
+
     def item(self, key="1234"):
         return source.normalize(
             {

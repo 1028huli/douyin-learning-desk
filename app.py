@@ -25,6 +25,7 @@ from desk import analysis, github, source, store, worker
 from desk.store import Problem, db
 
 app = Flask(__name__)
+douyin_login_lock = threading.Lock()
 app.secret_key = secrets.token_bytes(32)
 app.config.update(
     MAX_CONTENT_LENGTH=128 * 1024,
@@ -62,7 +63,7 @@ def protect():
 
 @app.errorhandler(Problem)
 def problem(exc):
-    if request.path.startswith("/test/") or (
+    if request.path == "/settings/douyin/connect" or request.path.startswith("/test/") or (
         request.path == "/settings" and "group" in request.form
     ):
         return jsonify(message=str(exc)), 400
@@ -418,6 +419,25 @@ def test(kind):
     else:
         abort(404)
     return jsonify(message=msg)
+
+
+@app.post("/settings/douyin/connect")
+def connect_douyin():
+    if not douyin_login_lock.acquire(blocking=False):
+        raise Problem("已有抖音登录窗口，请在该窗口完成验证")
+    try:
+        config = store.settings()
+        cookie = source.connect_douyin()
+        with closing(source.read_pages({**config, "cookie": cookie})) as pages:
+            next(pages)
+        with db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            if store.settings(c)["cookie"] != config["cookie"]:
+                raise Problem("登录期间抖音 Cookie 已修改，请重新连接")
+            c.execute("INSERT OR REPLACE INTO settings VALUES('cookie', ?)", (cookie,))
+        return jsonify(message="抖音已连接，收藏读取成功")
+    finally:
+        douyin_login_lock.release()
 
 
 def main():

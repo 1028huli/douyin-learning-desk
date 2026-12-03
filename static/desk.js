@@ -125,6 +125,39 @@ if (config) {
   resetModels();
   if (provider.value === "codex_cli") previewLocalModels();
 
+  const douyinAction = document.querySelector("#douyin-action");
+  douyinAction.addEventListener("click", async () => {
+    const testing = douyinAction.dataset.action === "test";
+    const output = document.querySelector("#result-douyin");
+    douyinAction.disabled = true;
+    output.textContent = testing
+      ? "正在测试收藏读取…"
+      : "请在抖音官方窗口完成手机号验证，然后打开收藏页…";
+    try {
+      const path = testing ? "/test/source" : "/settings/douyin/connect";
+      const { message } = await postForm(path, csrfBody());
+      if (!testing) {
+        const cookie = config.elements.cookie;
+        const clear = config.elements.clear_cookie;
+        cookie.value = "";
+        cookie.placeholder = "已保存，留空沿用";
+        clear.checked = false;
+        clear.closest("label").hidden = false;
+        douyinAction.dataset.action = "test";
+        douyinAction.textContent = "测试收藏读取";
+      }
+      output.textContent = message;
+    } catch (error) {
+      if (testing) {
+        douyinAction.dataset.action = "login";
+        douyinAction.textContent = "重新登录";
+      }
+      output.textContent = testing ? "测试失败，请重新登录。 " + error.message : error.message;
+    } finally {
+      douyinAction.disabled = false;
+    }
+  });
+
   config.querySelectorAll(".test").forEach((button) => {
     button.addEventListener("click", () => {
       const kind = button.dataset.kind;

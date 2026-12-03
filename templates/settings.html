@@ -30,8 +30,14 @@
         {% endmacro %}
         <section class="settings-section" data-settings-group="source">
             <h2>抖音收藏</h2>
-            {{ secret('cookie', '抖音 Cookie') }}
-            {{ test('source', '测试收藏读取') }}
+            <div class="field-action">
+                <button type="button" id="douyin-action" data-action="{{ 'test' if saved.cookie else 'login' }}">{{ '测试收藏读取' if saved.cookie else '手机号验证连接' }}</button>
+                <output id="result-douyin" aria-live="polite">{{ '已保存登录会话' if saved.cookie else '' }}</output>
+            </div>
+            <details>
+                <summary>手动填写或清除 Cookie</summary>
+                {{ secret('cookie', '抖音 Cookie') }}
+            </details>
             <label>
                 已核对的收藏时间来源<select name="time_field">
                 <option value="">尚未核对 · 保留为时间待确认</option>
@@ -41,7 +47,7 @@
                 {% endfor %}
                 </select>
             </label>
-            <p class="hint">测试读取会保存 Cookie。核对样本后，选择时间来源、保存设置并重新同步。</p>
+            <p class="hint">核对测试样本后，选择时间来源、保存设置并重新同步。</p>
         </section>
         <section class="settings-section" data-settings-group="model">
             <h2>多模态分析模型</h2>

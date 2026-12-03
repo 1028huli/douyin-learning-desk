@@ -4,6 +4,7 @@ from datetime import datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from playwright.sync_api import Error as BrowserError
+from playwright.sync_api import TimeoutError as BrowserTimeout
 from playwright.sync_api import sync_playwright
 
 from .store import CURSOR_TIME, TIME_FIELDS, ZONE, Problem, now
@@ -11,6 +12,68 @@ from .store import CURSOR_TIME, TIME_FIELDS, ZONE, Problem, now
 FAVORITES = (
     "https://www.douyin.com/user/self?showTab=favorite_collection&showSubTab=video"
 )
+
+
+def is_collection_url(url):
+    parts = urlsplit(url)
+    return (
+        parts.scheme == "https"
+        and parts.hostname in ("www.douyin.com", "douyin.com")
+        and parts.path.rstrip("/") == "/aweme/v1/web/aweme/listcollection"
+    )
+
+
+def connect_douyin():
+    """Let the user complete Douyin's own login in a fresh browser."""
+    try:
+        with sync_playwright() as pw:
+            try:
+                browser = pw.chromium.launch(channel="chrome", headless=False)
+            except BrowserError:
+                browser = pw.chromium.launch(headless=False)
+            context = browser.new_context(locale="zh-CN")
+            page = context.new_page()
+            responses = []
+
+            def listen(request):
+                if is_collection_url(request.url):
+                    response = request.response()
+                    if response is not None:
+                        responses.append(response)
+
+            page.on("requestfinished", listen)
+            deadline = time.monotonic() + 180
+            page.goto(FAVORITES, wait_until="domcontentloaded", timeout=30000)
+            try:
+                page.get_by_text("验证码登录", exact=True).filter(visible=True).first.click(
+                    timeout=8000
+                )
+            except BrowserTimeout:
+                # The user can still select a login method if the site's tabs change.
+                pass
+            while time.monotonic() < deadline and not page.is_closed():
+                while responses:
+                    response = responses.pop(0)
+                    try:
+                        data = response.json()
+                    except (ValueError, BrowserError):
+                        continue
+                    if (
+                        isinstance(data, dict)
+                        and data.get("status_code") == 0
+                        and isinstance(data.get("aweme_list"), list)
+                        and data.get("has_more") in (0, 1, "0", "1")
+                    ):
+                        cookies = context.cookies([FAVORITES, response.url])
+                        if cookies:
+                            values = {cookie["name"]: cookie["value"] for cookie in cookies}
+                            return "; ".join(f"{name}={value}" for name, value in values.items())
+                page.wait_for_timeout(300)
+            if page.is_closed():
+                raise Problem("登录窗口已关闭，可重新连接")
+    except BrowserError:
+        raise Problem("抖音登录窗口已关闭或无法打开，请检查本机 Chrome 和网络") from None
+    raise Problem("等待收藏读取超时。完成手机号验证后请在抖音窗口打开收藏页")
 
 
 def timestamp(value):
@@ -126,11 +189,7 @@ def read_pages(config, *, single=False, after=0):
                     route.fallback(post_data=urlencode(params))
 
             def listen(request):
-                u = urlsplit(request.url)
-                if (
-                    u.hostname in ("www.douyin.com", "douyin.com")
-                    and u.path.rstrip("/") == "/aweme/v1/web/aweme/listcollection"
-                ):
+                if is_collection_url(request.url):
                     response = request.response()
                     if response is not None:
                         responses.append(response)
